@@ -1,0 +1,62 @@
+name: Build unsigned IPA
+
+# 在 GitHub 的 macOS runner 上编译 Reloc 并产出未签名 IPA，
+# 无需本地安装 Xcode。公开仓库的 Actions 分钟数免费不限量。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcode-select -p
+          sw_vers
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (Release, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee build.log | tail -40
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Package IPA (Payload/Reloc.app)
+        run: |
+          APP=build/DerivedData/Build/Products/Release-iphoneos/Reloc.app
+          test -d "$APP" || { echo "编译产物不存在"; find build -name "*.app" ; exit 1; }
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/Reloc.app
+          (cd build && zip -qry Reloc.ipa Payload)
+          unzip -l build/Reloc.ipa | head -8
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-unsigned-ipa
+          path: build/Reloc.ipa
+          if-no-files-found: error
+          retention-days: 30
